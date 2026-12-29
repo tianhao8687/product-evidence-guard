@@ -17,7 +17,7 @@ class NormalizedValue:
 
 
 _NUMBER = r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?"
-VALUE_SEMANTICS_REVISION = 7
+VALUE_SEMANTICS_REVISION = 8
 
 
 UNIT_RULES = {
@@ -171,15 +171,14 @@ def normalize_number_with_unit(raw: str, family: str) -> NormalizedValue | None:
              Decimal(m["end"]) * unit_rule(family, m["end_unit"]).scale + unit_rule(family, m["end_unit"]).offset]
             for m in all_ranges
         ]
-        if any(any(abs(a - b) > Decimal("0.000001") for a, b in zip(converted_ranges[0], pair))
-               for pair in converted_ranges[1:]):
+        # Use the same precision as cross-document comparisons. A fixed
+        # 1e-6 A threshold can erase an entire microamp from a repeated range.
+        ranges = [[_clean_decimal(number) for number in pair] for pair in converted_ranges]
+        if any(not values_equal(ranges[0], pair) for pair in ranges[1:]):
             return None
         if re.search(r"[≤≥<>±≈]|约|\+/-", raw):
             return None
-        return NormalizedValue(
-            [_clean_decimal(number) for number in converted_ranges[0]],
-            BASE_UNITS[family], ("range_preserved",),
-        )
+        return NormalizedValue(ranges[0], BASE_UNITS[family], ("range_preserved",))
 
     pattern = re.compile(
         rf"(?<![A-Za-z0-9_.,])(?P<number>{_NUMBER})\s*(?P<unit>{units})"
@@ -259,7 +258,7 @@ def normalize_dimensions(raw: str) -> NormalizedValue | None:
             return None
         other = [_clean_decimal(Decimal(alternative[key]) * other_rule.scale + other_rule.offset)
                  for key in ("a", "b", "c") if alternative[key] is not None]
-        if len(values) != len(other) or any(abs(a - b) > 1e-6 for a, b in zip(values, other)):
+        if not values_equal(values, other):
             return None
     return NormalizedValue(values, "mm", ("dimension_order_preserved",))
 
@@ -359,20 +358,28 @@ def values_equal(a: Any, b: Any, tolerance: float = 1e-9) -> bool:
 
 def qualified_values_compatible(a: Any, b: Any) -> bool:
     """Detect non-contradictory bounds without claiming exact equivalence."""
-    def bounds(value):
-        if isinstance(value, (int, float)):
-            return float(value), float(value)
+    def bounds(value: Any) -> tuple[Decimal, Decimal, Decimal | None] | None:
+        # Each supported expression excludes at most one endpoint. Decimal
+        # keeps a tolerance such as 0.3±0.1 from rounding across a strict limit.
+        if type(value) in (int, float) and math.isfinite(value):
+            number = Decimal(str(value))
+            return number, number, None
         text = str(value)
         match = re.fullmatch(rf"([≤≥<>≈])({_NUMBER})", text)
         if match:
-            op, number = match[1], float(match[2])
+            op, number = match[1], Decimal(match[2])
             if op == "≈":
                 return None  # no invented tolerance for 'approximately'
-            if op in {"≤", "≥"}:
-                return (-float("inf"), number) if op == "≤" else (number, float("inf"))
+            if op in {"≤", "<"}:
+                return Decimal("-Infinity"), number, number if op == "<" else None
+            return number, Decimal("Infinity"), number if op == ">" else None
         match = re.fullmatch(rf"({_NUMBER})±({_NUMBER})", text)
         if match:
-            return float(match[1]) - float(match[2]), float(match[1]) + float(match[2])
+            center, delta = Decimal(match[1]), Decimal(match[2])
+            return center - delta, center + delta, None
         return None
     left, right = bounds(a), bounds(b)
-    return bool(left and right and max(left[0], right[0]) <= min(left[1], right[1]))
+    if not left or not right:
+        return False
+    lower, upper = max(left[0], right[0]), min(left[1], right[1])
+    return lower < upper or (lower == upper and lower not in (left[2], right[2]))

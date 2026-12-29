@@ -76,6 +76,15 @@ def _opaque_text_needs_review(field: str, candidates: list[FactCandidate]) -> bo
     return not all(math.isfinite(value) for value in values) or all(values_equal(values[0], value) for value in values[1:])
 
 
+def _compatible_measurements(items: list[FactCandidate]) -> bool:
+    return all(
+        a.normalized_unit == b.normalized_unit and (
+            values_equal(a.normalized_value, b.normalized_value) or
+            qualified_values_compatible(a.normalized_value, b.normalized_value))
+        for i, a in enumerate(items) for b in items[i + 1:]
+    )
+
+
 def refresh_fact_status(groups: Iterable[FactGroup], candidates: Iterable[FactCandidate],
                         relations: Iterable[CrossFieldRelation] = ()) -> None:
     """One presentation/export decision, never a synthetic human approval.
@@ -141,12 +150,9 @@ def refresh_fact_status(groups: Iterable[FactGroup], candidates: Iterable[FactCa
         elif _likely_version_update(valid) and not (human and _all_equal(valid)):
             code = "version_unclear"
         elif not _all_equal(valid):
-            if _opaque_text_needs_review(group.field, valid) or (group.field in {"material", "color"} and _compatible_text_values(valid)) or all(
-                a.normalized_unit == b.normalized_unit and (
-                    values_equal(a.normalized_value, b.normalized_value) or
-                    qualified_values_compatible(a.normalized_value, b.normalized_value))
-                for i, a in enumerate(valid) for b in valid[i + 1:]
-            ):
+            if (_opaque_text_needs_review(group.field, valid)
+                    or (group.field in {"material", "color"} and _compatible_text_values(valid))
+                    or _compatible_measurements(valid)):
                 code = "compatible_expression"
             else:
                 group.fact_status = "conflict"
@@ -335,6 +341,11 @@ def build_fact_groups(candidates: Iterable[FactCandidate]) -> list[FactGroup]:
             severity = "review"
             reason = "冲突证据来自带不同版本标识的文件，可能是资料版本更新。"
             recommendation = "不要自动选择最新版；先确认哪个版本对应当前商品。"
+        elif _compatible_measurements(items):
+            classification = "compatible_expression"
+            severity = "review"
+            reason = "资料中的数值范围有交集，请核对原文。"
+            recommendation = REVIEW_REASONS[classification]
         else:
             classification = "strong_conflict"
             severity = "block"

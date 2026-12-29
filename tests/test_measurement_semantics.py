@@ -39,6 +39,40 @@ class MeasurementSemanticsTests(unittest.TestCase):
         self.assertEqual(normalize_value("dimensions", "1x2cm (10x20mm)").value, [10, 20])
         self.assertIsNone(normalize_value("dimensions", "1x2cm (10x30mm)").unit)
 
+    def test_repeated_ranges_retain_microamp_differences_for_review(self):
+        agreed = normalize_value("current", "1~2µA (0.001~0.002mA)")
+        self.assertEqual((agreed.value, agreed.unit), ([1e-6, 2e-6], "A"))
+        for other in ("1~3µA", "1.5~2µA", "0.001~0.0025mA"):
+            with self.subTest(other=other):
+                text = f"输入电流：1~2µA ({other})"
+                rows = extract_rule_candidates(SourceBlock("b", "a.txt", "text", "hash", {}, text))
+                self.assertEqual(len(rows), 1)
+                self.assertIsNone(rows[0].normalized_unit)
+                group = build_graph(rows)[1][0]
+                self.assertEqual(group.fact_status, "pending_confirmation")
+                self.assertFalse(group.verified_candidate_ids)
+
+    def test_strict_bounds_overlap_only_when_a_shared_value_is_allowed(self):
+        cases = (
+            ("小于10g", "8g", True), ("大于10g", "12g", True),
+            ("<10g", "≥9g", True), (">10g", "≤10g", False),
+            ("<10g", "10g", False), (">10g", "10g", False),
+            (">10g", "<11g", True), (">10g", "<10g", False),
+            ("<10g", "11±1g", False), ("<10g", "10±1g", True),
+            ("≤10g", "≥10g", True), ("<0.3kg", "300g", False),
+        )
+        for left, right, overlaps in cases:
+            with self.subTest(left=left, right=right):
+                rows = [row for i, raw in enumerate((left, right))
+                        for row in extract_rule_candidates(SourceBlock(
+                            str(i), f"{i}.txt", "text", str(i), {}, f"净重：{raw}"))]
+                self.assertEqual(len(rows), 2)
+                group = build_graph(rows)[1][0]
+                self.assertEqual(group.fact_status, "pending_confirmation" if overlaps else "conflict")
+                self.assertEqual(group.classification, "compatible_expression" if overlaps else "strong_conflict")
+                self.assertEqual(group.severity, "review" if overlaps else "block")
+                self.assertFalse(group.verified_candidate_ids)
+
     def test_standard_mains_frequency_suffix_and_dimension_order_note_still_work(self):
         self.assertEqual(normalize_value("voltage", "100-240V~50-60Hz").value, [100, 240])
         self.assertEqual(normalize_value("dimensions", "99*82*30mm (L*W*H)").value, [99, 82, 30])
