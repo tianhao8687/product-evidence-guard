@@ -90,6 +90,17 @@ class MeasurementSemanticsTests(unittest.TestCase):
         self.assertEqual(rows[0].normalized_value, [12, 5])
         self.assertEqual(build_graph(rows)[1][0].fact_status, "verified")
 
+    def test_range_and_alternatives_keep_distinct_evidence_even_in_one_block(self):
+        def extract(raw):
+            block = SourceBlock("b", "a.txt", "text", "hash", {}, "输出电压：" + raw)
+            return extract_rule_candidates(block)
+        choices = extract("5V/12V")
+        rows, groups, _ = build_graph(choices + extract("5~12V"))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(groups[0].fact_status, "conflict")
+        self.assertEqual(groups[0].evidence_consistency, 0.5)
+        self.assertEqual(len(build_graph(choices + extract("5000mV/12000mV"))[0]), 1)
+
     def test_unclear_whitespace_label_is_retained_as_reviewable_evidence(self):
         rows = extract_rule_candidates(SourceBlock("b", "a.txt", "text", "hash", {}, "NET WT 8.0oz (0.501b)"))
         self.assertEqual(len(rows), 1)

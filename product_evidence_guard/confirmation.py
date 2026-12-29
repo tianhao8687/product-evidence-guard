@@ -12,8 +12,8 @@ import uuid
 
 from . import __version__
 from .models import CrossFieldRelation, FactCandidate, FactGroup
-from .graph import build_graph
-from .normalization import values_equal, value_review_reason
+from .graph import build_graph, same_measurement
+from .normalization import value_review_reason
 from .reports import (
     write_conflicts_markdown,
     write_html_report,
@@ -843,13 +843,12 @@ def resolve_conflict_group(
     decisions = [{"candidate_id": selected_candidate_id, "action": "confirm", "reason": reason}]
     if reject_others:
         rows = {c["candidate_id"]: c for c in product_facts["candidates"]}
-        selected = rows[selected_candidate_id]
+        selected = FactCandidate.from_dict(rows[selected_candidate_id])
         decisions.extend(
             {"candidate_id": candidate_id, "action": "reject", "reason": reason}
             for candidate_id in group["candidate_ids"]
-            if candidate_id != selected_candidate_id and not (
-                rows[candidate_id]["normalized_unit"] == selected["normalized_unit"] and
-                values_equal(rows[candidate_id]["normalized_value"], selected["normalized_value"]))
+            if candidate_id != selected_candidate_id and not same_measurement(
+                FactCandidate.from_dict(rows[candidate_id]), selected)
         )
     return apply_batch_decisions(output, session_id=session_id, decisions=decisions)
 
@@ -1056,7 +1055,7 @@ def apply_review_action(output_dir: str | Path, *, session_id: str, action: str,
                 decide(row, "rejected", exclude=True)
         else:
             for row in rows:
-                same = row["normalized_unit"] == selected["normalized_unit"] and values_equal(row["normalized_value"], selected["normalized_value"])
+                same = same_measurement(FactCandidate.from_dict(row), chosen)
                 decide(row, "confirmed" if same else "rejected")
         event = {"action": "review_" + action, "group_id": group_id, "reason": note,
                  "candidate_ids": group["candidate_ids"], "selected_candidate_id": candidate_id}

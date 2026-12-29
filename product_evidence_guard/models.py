@@ -66,6 +66,13 @@ class FactCandidate:
         return "undecided" if self.status == "pending" else self.status
 
     @property
+    def comparison_value(self) -> Any:
+        """A list of selectable values is distinct from a continuous range."""
+        if "alternative_values_preserved" in self.notes:
+            return {"alternatives": self.normalized_value}
+        return self.normalized_value
+
+    @property
     def value_input(self) -> str:
         """Input behind the current value; raw_value remains original evidence."""
         if self.extraction_method == "human_correction":

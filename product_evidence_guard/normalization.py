@@ -353,6 +353,8 @@ def values_equal(a: Any, b: Any, tolerance: float = 1e-9) -> bool:
     if isinstance(a, list) or isinstance(b, list):
         return (isinstance(a, list) and isinstance(b, list) and len(a) == len(b)
                 and all(values_equal(left, right, tolerance) for left, right in zip(a, b)))
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys() == {"alternatives"}:
+        return values_equal(a["alternatives"], b["alternatives"], tolerance)
     return a == b
 
 

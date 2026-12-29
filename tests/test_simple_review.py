@@ -40,6 +40,37 @@ class SimpleReviewTests(unittest.TestCase):
         self.undo(result["undo_token"])
         self.assertEqual(self.snapshot()["counts"]["conflicts"], 1)
 
+    def test_discrete_outputs_do_not_approve_a_continuous_range(self):
+        from product_evidence_guard.content_check import check_draft
+        (self.root / "a.txt").write_text("输出电压：5V/12V", encoding="utf8")
+        (self.root / "b.txt").write_text("输出电压：5~12V", encoding="utf8")
+        self.run = analyze_directory(self.root, self.output)
+        snap = self.snapshot()
+        self.assertEqual(snap["counts"]["conflicts"], 1)
+        self.assertFalse(snap["available_facts"])
+        adopted = self.act("adopt", field="voltage")
+        product = self.snapshot()["product"]
+        rows = sorted(product["candidates"], key=lambda row: row["source_file"])
+        self.assertEqual([r["status"] for r in rows], ["confirmed", "rejected"])
+        self.assertEqual(product["facts"][0]["verification_method"], "human_resolved_conflict")
+        grant = workflow.create_handoff(self.output, candidate_ids=[rows[0]["candidate_id"]],
+                                        recipient="test", purpose="check two selectable voltages")
+        packet = workflow.get_handoff(self.output, bundle_id=grant["bundle_id"], recipient="test")
+        self.assertEqual(packet["facts"][0]["value_kind"], "alternatives")
+        claim = check_draft("输出电压：5~12V", packet["facts"])["claims"][0]
+        self.assertNotEqual(claim["status"], "supported")
+        workflow.export_local(self.output)
+        self.assertIn("5 / 12", (self.output / "verified-parameters.csv").read_text(encoding="utf8"))
+        self.assertIn("5 / 12 V", (self.output / "local-product-brief.md").read_text(encoding="utf8"))
+        self.undo(adopted["undo_token"])
+        group = self.snapshot()["product"]["facts"][0]
+        apply_review_action(self.output, session_id=self.run["session_id"], action="adopt",
+                            group_id=group["group_id"], expected_candidate_ids=group["candidate_ids"],
+                            candidate_id=rows[1]["candidate_id"])
+        workflow.export_local(self.output)
+        self.assertIn("5~12", (self.output / "verified-parameters.csv").read_text(encoding="utf8"))
+        self.assertIn("5~12 V", (self.output / "local-product-brief.md").read_text(encoding="utf8"))
+
     def test_correction_keeps_original_evidence_and_survives_reload(self):
         result = self.act("edit", value="310g")
         snap = self.snapshot()

@@ -167,7 +167,9 @@ def _public_fact(fact: dict, session: str) -> dict:
     # enter this local digest; unselected identity fields are never disclosed.
     identity = {k: fact.get(k) for k in ("candidate_id", "file_hash", "normalized_value", "normalized_unit", "scope", "product_id",
                                        "product_sku", "product_model", "product_variant")}
-    return {"fact_id": digest([session, identity])[:24], "field": fact["field"],
+    kind = {"value_kind": "alternatives"} if "alternative_values_preserved" in fact.get("notes", ()) else {}
+    identity.update(kind)
+    return {"fact_id": digest([session, identity])[:24], **kind, "field": fact["field"],
             "field_label": fact["field_label"], "value": fact["normalized_value"],
             "unit": fact["normalized_unit"], "scope": fact.get("scope"),
             "product_id": fact.get("product_id"),
@@ -497,6 +499,20 @@ def task_snapshot(output_dir: str | Path, *, session_id: str | None = None, deta
     return result
 
 
+def _display_value(fact: dict) -> str:
+    """Keep discrete settings distinct from continuous ranges in local exports."""
+    value = fact["normalized_value"]
+    if isinstance(value, list):
+        notes = fact.get("notes", ())
+        if "alternative_values_preserved" in notes:
+            return " / ".join(map(str, value))
+        if "range_preserved" in notes:
+            return "~".join(map(str, value))
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
 def export_table(output_dir: str | Path, *, session_id: str | None = None, mode: str = "verified",
                  allow_partial: bool = False, product_ids: list[str] | None = None) -> dict:
     output, product, confirmed = context(output_dir, session_id)
@@ -517,7 +533,7 @@ def export_table(output_dir: str | Path, *, session_id: str | None = None, mode:
     rows = [["商品 ID", "SKU", "型号", "变体", "参数", "值", "单位", "口径", "确认方式", "人工批准", "交付范围", "未完成事项"]]
     for f in confirmed:
         rows.append([f.get("product_id") or "", f.get("product_sku") or "", f.get("product_model") or "",
-                     f.get("product_variant") or "", f["field_label"], str(f["normalized_value"]),
+                     f.get("product_variant") or "", f["field_label"], _display_value(f),
                      f.get("normalized_unit") or "", f.get("scope") or "",
                      "人工确认" if mode == "human" or f.get("human_approved") else "自动核验",
                      "是" if mode == "human" or f.get("human_approved") else "否",
@@ -600,9 +616,7 @@ def export_local(output_dir: str | Path, *, reason: str = "local_only", session_
         label = fact["field_label"]
         if scope and scope not in {"net", "gross", "unspecified"}:
             label += "（" + " / ".join(scopes.get(part.removeprefix("rating:"), part) for part in scope.split("|")) + "）"
-        value = fact["normalized_value"]
-        if isinstance(value, (list, dict)):
-            value = json.dumps(value, ensure_ascii=False)
+        value = _display_value(fact)
         unit = "件" if fact.get("normalized_unit") == "count" else fact.get("normalized_unit") or ""
         lines.append(f"- {literal(label)}：{literal(value)} {literal(unit)}".rstrip())
         references.append({"fact_id": _public_fact(fact, session)["fact_id"], "lines": [len(lines)]})

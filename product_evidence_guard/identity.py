@@ -75,7 +75,7 @@ def evidence_identity(candidate: FactCandidate) -> tuple[str, str, str, str, str
         candidate.field,
         candidate.scope or "",
         candidate.normalized_unit or "",
-        canonical_json(canonical_value(candidate.normalized_value)),
+        canonical_json(canonical_value(candidate.comparison_value)),
     )
 
 

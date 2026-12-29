@@ -34,9 +34,12 @@ def _clear_recognition(item: FactCandidate) -> bool:
             or (review.get("complete") is True and review.get("ocr_agrees") is True))
 
 
+def same_measurement(a: FactCandidate, b: FactCandidate) -> bool:
+    return a.normalized_unit == b.normalized_unit and values_equal(a.comparison_value, b.comparison_value)
+
+
 def _corroborated(item: FactCandidate, candidates: list[FactCandidate]) -> bool:
-    return any(_clear_recognition(other) and other.normalized_unit == item.normalized_unit
-               and values_equal(other.normalized_value, item.normalized_value) for other in candidates)
+    return any(_clear_recognition(other) and same_measurement(other, item) for other in candidates)
 
 
 def _field_binding_clear(item: FactCandidate, candidates: list[FactCandidate]) -> bool:
@@ -79,7 +82,7 @@ def _opaque_text_needs_review(field: str, candidates: list[FactCandidate]) -> bo
 def _compatible_measurements(items: list[FactCandidate]) -> bool:
     return all(
         a.normalized_unit == b.normalized_unit and (
-            values_equal(a.normalized_value, b.normalized_value) or
+            values_equal(a.comparison_value, b.comparison_value) or
             qualified_values_compatible(a.normalized_value, b.normalized_value))
         for i, a in enumerate(items) for b in items[i + 1:]
     )
@@ -167,9 +170,8 @@ def refresh_fact_status(groups: Iterable[FactGroup], candidates: Iterable[FactCa
             group.selected_unit = chosen.normalized_unit
             group.verified_candidate_ids = [item.candidate_id for item in verified_sources]
             group.human_approved = bool(selected_human)
-            rejected_other_value = any(item.status == "rejected" and not (
-                item.normalized_unit == chosen.normalized_unit and values_equal(item.normalized_value, chosen.normalized_value)
-            ) for item in items)
+            rejected_other_value = any(item.status == "rejected" and not same_measurement(item, chosen)
+                                       for item in items)
             group.verification_method = (
                 "human_resolved_conflict" if selected_human and rejected_other_value else "human_confirmed" if selected_human
                 else "single_value" if group.independent_source_count < 2
@@ -201,16 +203,11 @@ def _deduplicate(candidates: Iterable[FactCandidate]) -> list[FactCandidate]:
 
 
 def _value_key(candidate: FactCandidate) -> str:
-    return f"{candidate.normalized_unit}|{candidate.normalized_value!r}"
+    return f"{candidate.normalized_unit}|{candidate.comparison_value!r}"
 
 
 def _all_equal(candidates: list[FactCandidate]) -> bool:
-    first = candidates[0]
-    return all(
-        first.normalized_unit == candidate.normalized_unit
-        and values_equal(first.normalized_value, candidate.normalized_value)
-        for candidate in candidates[1:]
-    )
+    return all(same_measurement(candidates[0], candidate) for candidate in candidates[1:])
 
 
 def _only_cross_scope_difference(candidates: list[FactCandidate]) -> bool:

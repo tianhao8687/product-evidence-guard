@@ -146,7 +146,9 @@ def _evaluate_claim(field: str, value: Any, unit: str | None, scope: str | None,
     if product_id:
         candidates = [f for f in candidates if f.get("product_id") in {None, product_id}]
     scoped = [f for f in candidates if _scope_matches(scope, f.get("scope"))]
-    exact = [f for f in scoped if values_equal(value, f.get("value"))
+    # The claim normalizer parses ranges but never infers discrete settings.
+    # Matching endpoints alone cannot substantiate any value between them.
+    exact = [f for f in scoped if f.get("value_kind") != "alternatives" and values_equal(value, f.get("value"))
              and (unit or "") == (f.get("unit") or "")]
     if product_ambiguous:
         return "needs_review", "product_ambiguous", "声明中的商品未获得明确授权，或无法确定所属商品。", candidates

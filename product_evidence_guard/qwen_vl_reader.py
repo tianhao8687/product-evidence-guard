@@ -806,7 +806,7 @@ END_BROKEN_JSON"""
                     "complete": not result.errors,
                     "ocr_agrees": any(c.field == candidate.field and c.scope == candidate.scope
                         and c.normalized_unit == candidate.normalized_unit
-                        and values_equal(c.normalized_value, candidate.normalized_value) for c in original),
+                        and values_equal(c.comparison_value, candidate.comparison_value) for c in original),
                 }
             return result
 
